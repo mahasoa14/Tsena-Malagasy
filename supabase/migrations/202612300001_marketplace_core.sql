@@ -169,7 +169,14 @@ alter table public.orders enable row level security;
 alter table public.reports enable row level security;
 alter table public.admin_audit_log enable row level security;
 
-create policy "profiles visible to signed in users" on public.profiles for select to authenticated using (true);
+create policy "users read own profile and admins read all" on public.profiles for select to authenticated
+using (id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
+
+-- Public seller information intentionally excludes private phone numbers.
+create view public.public_profiles as
+select id, full_name, city, avatar_url, role, created_at
+from public.profiles;
+grant select on public.public_profiles to anon, authenticated;
 create policy "profile owner updates own profile" on public.profiles for update to authenticated
 using (id = (select auth.uid())) with check (id = (select auth.uid()));
 create policy "categories readable" on public.categories for select to anon, authenticated using (is_active or (select auth.uid()) is not null);
