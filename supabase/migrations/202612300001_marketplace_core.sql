@@ -170,16 +170,28 @@ alter table public.reports enable row level security;
 alter table public.admin_audit_log enable row level security;
 
 create policy "profiles visible to signed in users" on public.profiles for select to authenticated using (true);
-create policy "profile owner updates own safe fields" on public.profiles for update to authenticated
-using (id = (select auth.uid())) with check (id = (select auth.uid()) and role = (select p.role from public.profiles p where p.id = (select auth.uid())));
+create policy "profile owner updates own profile" on public.profiles for update to authenticated
+using (id = (select auth.uid())) with check (id = (select auth.uid()));
 create policy "categories readable" on public.categories for select to anon, authenticated using (is_active or (select auth.uid()) is not null);
 create policy "seller reads own listings and public active listings" on public.listings for select to anon, authenticated
 using (status='active' or seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
 create policy "seller creates own listings" on public.listings for insert to authenticated
 with check (seller_id=(select auth.uid()) and (select role from public.profiles where id=(select auth.uid())) in ('seller','admin') and status='pending');
-create policy "seller updates own pending listings" on public.listings for update to authenticated
+create policy "seller updates own listings" on public.listings for update to authenticated
 using (seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)))
 with check (seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
+
+create or replace function public.protect_listing_moderation()
+returns trigger language plpgsql set search_path = public as $
+begin
+  if old.status is distinct from new.status
+     and coalesce(auth.jwt()->'app_metadata'->>'role','') <> 'admin' then
+    raise exception 'Ny mpitantana ihany no afaka manova ny satan’ny dokambarotra';
+  end if;
+  return new;
+end; $;
+create trigger listings_moderation_guard before update on public.listings
+for each row execute function public.protect_listing_moderation();
 create policy "listing images follow listing visibility" on public.listing_images for select to anon, authenticated
 using (exists(select 1 from public.listings l where l.id=listing_id and (l.status='active' or l.seller_id=(select auth.uid()))));
 create policy "seller manages own listing images" on public.listing_images for all to authenticated
@@ -199,9 +211,24 @@ create policy "order participants read" on public.orders for select to authentic
 using (buyer_id=(select auth.uid()) or seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
 create policy "buyer creates order request" on public.orders for insert to authenticated
 with check (buyer_id=(select auth.uid()) and status='requested' and exists(select 1 from public.listings l where l.id=listing_id and l.seller_id=seller_id and l.status='active'));
-create policy "order participants update status" on public.orders for update to authenticated
-using (buyer_id=(select auth.uid()) or seller_id=(select auth.uid()))
-with check (buyer_id=(select auth.uid()) or seller_id=(select auth.uid()));
+create or replace function public.update_order_status(p_order_id uuid, p_status public.order_status)
+returns void language plpgsql security definer set search_path = public as $
+declare v_order public.orders%rowtype;
+begin
+  if auth.uid() is null then raise exception 'Mila miditra aloha'; end if;
+  select * into v_order from public.orders where id=p_order_id for update;
+  if not found then raise exception 'Tsy hita ny kaomandy'; end if;
+  if auth.uid() = v_order.seller_id then
+    if p_status not in ('accepted','declined','completed') then raise exception 'Tsy azo atao io fanovana io'; end if;
+  elsif auth.uid() = v_order.buyer_id then
+    if p_status <> 'cancelled' or v_order.status <> 'requested' then raise exception 'Tsy azo foanana intsony io kaomandy io'; end if;
+  else
+    raise exception 'Tsy manana alalana';
+  end if;
+  update public.orders set status=p_status where id=p_order_id;
+end; $;
+revoke all on function public.update_order_status(uuid, public.order_status) from public, anon;
+grant execute on function public.update_order_status(uuid, public.order_status) to authenticated;
 create policy "user creates report" on public.reports for insert to authenticated
 with check (reporter_id=(select auth.uid()));
 create policy "reporter reads own reports" on public.reports for select to authenticated
@@ -210,8 +237,9 @@ create policy "admin reads audit log" on public.admin_audit_log for select to au
 using ((select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
 
 grant select on public.categories, public.listings, public.listing_images to anon, authenticated;
-grant select, insert, update on public.profiles to authenticated;
+grant select, insert on public.profiles to authenticated;
+grant update(full_name, phone, city, avatar_url) on public.profiles to authenticated;
 grant select, insert, update, delete on public.favorites to authenticated;
-grant select, insert, update on public.conversations, public.messages, public.orders to authenticated;
+grant select, insert on public.conversations, public.messages, public.orders to authenticated;
 grant select, insert on public.reports to authenticated;
 grant select on public.admin_audit_log to authenticated;
