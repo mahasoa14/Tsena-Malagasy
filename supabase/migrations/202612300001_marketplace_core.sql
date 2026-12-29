@@ -189,14 +189,14 @@ using (seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metad
 with check (seller_id=(select auth.uid()) or (select coalesce((auth.jwt()->'app_metadata'->>'role')='admin',false)));
 
 create or replace function public.protect_listing_moderation()
-returns trigger language plpgsql set search_path = public as $
+returns trigger language plpgsql set search_path = public as $fn$
 begin
   if old.status is distinct from new.status
      and coalesce(auth.jwt()->'app_metadata'->>'role','') <> 'admin' then
     raise exception 'Ny mpitantana ihany no afaka manova ny satan’ny dokambarotra';
   end if;
   return new;
-end; $;
+end; $fn$;
 create trigger listings_moderation_guard before update on public.listings
 for each row execute function public.protect_listing_moderation();
 create policy "listing images follow listing visibility" on public.listing_images for select to anon, authenticated
@@ -219,7 +219,7 @@ using (buyer_id=(select auth.uid()) or seller_id=(select auth.uid()) or (select 
 create policy "buyer creates order request" on public.orders for insert to authenticated
 with check (buyer_id=(select auth.uid()) and status='requested' and exists(select 1 from public.listings l where l.id=listing_id and l.seller_id=seller_id and l.status='active'));
 create or replace function public.update_order_status(p_order_id uuid, p_status public.order_status)
-returns void language plpgsql security definer set search_path = public as $
+returns void language plpgsql security definer set search_path = public as $fn$
 declare v_order public.orders%rowtype;
 begin
   if auth.uid() is null then raise exception 'Mila miditra aloha'; end if;
@@ -233,7 +233,7 @@ begin
     raise exception 'Tsy manana alalana';
   end if;
   update public.orders set status=p_status where id=p_order_id;
-end; $;
+end; $fn$;
 revoke all on function public.update_order_status(uuid, public.order_status) from public, anon;
 grant execute on function public.update_order_status(uuid, public.order_status) to authenticated;
 create policy "user creates report" on public.reports for insert to authenticated
